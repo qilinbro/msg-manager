@@ -32,7 +32,7 @@ const actualClient = module.exports;
 const source = readFileSync(new URL('../apps/desktop/src/Inbox.tsx', import.meta.url), 'utf8')
   .replace(/^import[\s\S]*?from ['"][^'"]+['"];?\r?$/gm, '')
   .replace(/^import ['"][^'"]+['"];?\r?$/gm, '')
-  .replace('export default function Inbox', 'function Inbox');
+  .replace('export default function Inbox', 'function Inbox').replace(/^export type /gm, 'type ');
 const compiled = transformSync('Inbox.tsx', source, { jsx: { runtime: 'classic', pragma: 'jsx', pragmaFrag: 'Fragment' } });
 assert.equal(compiled.errors.length, 0);
 

@@ -32,6 +32,8 @@ type handler struct {
 	profiles    *profileWorker
 	aiMu        sync.RWMutex
 	modelConfig store.ModelConfig
+	away        *awayWorker
+	finfold     *finfoldHandoff
 }
 
 func NewHandler(cfg config.Config) (http.Handler, error) {
@@ -66,7 +68,7 @@ func NewHandler(cfg config.Config) (http.Handler, error) {
 			return nil, fmt.Errorf("encrypted inbox could not be opened; check local database configuration")
 		}
 	}
-	h := &handler{tokenHash: sha256.Sum256([]byte(cfg.APIToken)), port: port, qq: qq, milky: milky, inbox: inbox, email: email, ai: ai, wechat: wechat}
+	h := &handler{tokenHash: sha256.Sum256([]byte(cfg.APIToken)), port: port, qq: qq, milky: milky, inbox: inbox, email: email, ai: ai, wechat: wechat, finfold: newFinfoldHandoff(cfg.FinfoldOrigin, cfg.FinfoldSecret)}
 	h.modelConfig = store.ModelConfig{BaseURL: cfg.AI.BaseURL, Model: cfg.AI.Model, APIKey: cfg.AI.APIKey, DailyLimit: ai.dailyLimit}
 	if err := h.restoreModelConfig(); err != nil {
 		_ = h.Close()
@@ -89,12 +91,19 @@ func NewHandler(cfg config.Config) (http.Handler, error) {
 		_ = h.Close()
 		return nil, fmt.Errorf("encrypted QQ Milky monitor configuration could not be restored")
 	}
+	if inbox != nil {
+		h.startAwayWorker()
+	}
 	return h, nil
 }
 
 func (h *handler) Close() error {
 	if h.profiles != nil {
 		h.profiles.stop()
+	}
+	if h.away != nil {
+		h.away.stop()
+		<-h.away.done
 	}
 	h.closeWechatMonitor()
 	h.closeMilkyMonitor()
@@ -126,11 +135,11 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	apiPath := r.URL.Path == "/api/v1" || strings.HasPrefix(r.URL.Path, "/api/v1/")
 	// Browsers omit credentials in CORS preflight. This exception returns no
-	// business data. Only exact inbox/AI mutation routes are permitted in addition
+	// business data. Only implemented local mutation routes are permitted in addition
 	// to GET, and every actual request must authenticate.
 	if apiPath && r.Method == http.MethodOptions && origin != "" {
 		requestedMethod := r.Header.Get("Access-Control-Request-Method")
-		if (requestedMethod != http.MethodGet && !inboxMutation(requestedMethod, r.URL.Path) && !aiMutation(requestedMethod, r.URL.Path) && !profileMutation(requestedMethod, r.URL.Path) && !profileLinksMutation(requestedMethod, r.URL.Path) && !digestMutation(requestedMethod, r.URL.Path) && !(requestedMethod == http.MethodPatch && r.URL.Path == modelConfigPath)) || !validPreflightHeaders(r) {
+		if (requestedMethod != http.MethodGet && !inboxMutation(requestedMethod, r.URL.Path) && !aiMutation(requestedMethod, r.URL.Path) && !profileMutation(requestedMethod, r.URL.Path) && !profileLinksMutation(requestedMethod, r.URL.Path) && !awayMutation(requestedMethod, r.URL.Path) && !digestMutation(requestedMethod, r.URL.Path) && !(requestedMethod == http.MethodPatch && r.URL.Path == modelConfigPath)) || !validPreflightHeaders(r) {
 			writeError(w, http.StatusForbidden, "PREFLIGHT_DENIED", "该界面请求的方法或请求头不被允许。", traceID)
 			return
 		}
@@ -164,6 +173,10 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		h.aiMu.RLock()
 		defer h.aiMu.RUnlock()
+		if action, id, task := awayResource(r.Method, r.URL.Path); action != "" {
+			h.serveAway(w, r, traceID, action, id, task)
+			return
+		}
 		if r.Method != http.MethodGet {
 			if profileLinksMutation(r.Method, r.URL.Path) {
 				h.serveProfileLinks(w, r, traceID)

@@ -34,6 +34,8 @@ type Config struct {
 	WechatDB         wechatdb.Config
 	PublicSearch     publicinfo.Config
 	SearchDailyLimit int
+	FinfoldOrigin    string
+	FinfoldSecret    string
 }
 
 func (Config) String() string   { return "sociald configuration (redacted)" }
@@ -45,6 +47,7 @@ func LoadFromEnv() (Config, error) {
 		addr = DefaultAddr
 	}
 	cfg := Config{
+		FinfoldOrigin: os.Getenv("FINFOLD_AWAY_ORIGIN"), FinfoldSecret: os.Getenv("FINFOLD_AWAY_HANDOFF_SECRET"),
 		Addr: addr, APIToken: os.Getenv("SOCIALD_API_TOKEN"),
 		DatabasePath: os.Getenv("SOCIALD_DATABASE_PATH"), DatabaseKey: os.Getenv("SOCIALD_DATABASE_KEY"),
 		QQOneBot: onebot.Config{
